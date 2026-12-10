@@ -1,188 +1,176 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { motion } from 'framer-motion'
-import { Layers, FileText, TerminalSquare, Settings as SettingsIcon, Command, Bell, Beaker, Cpu } from 'lucide-react'
-import Window from './components/Window.jsx'
-import Dock from './components/Dock.jsx'
-import CommandPalette from './components/CommandPalette.jsx'
-import Terminal from './components/Terminal.jsx'
-import Notifications from './components/Notifications.jsx'
-import About from './apps/About.jsx'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { APPS, ACCENTS, WALLPAPERS, DEFAULT_PREFS } from './os/registry.js'
+import { usePersistent, useViewport, sessionFlag, setSessionFlag } from './lib/hooks.js'
+import Boot from './os/Boot.jsx'
+import MenuBar from './os/MenuBar.jsx'
+import Dock from './os/Dock.jsx'
+import Window from './os/Window.jsx'
+import Desktop from './os/Desktop.jsx'
+import Spotlight from './os/Spotlight.jsx'
+import ControlCenter from './os/ControlCenter.jsx'
+import Notifications from './os/Notifications.jsx'
 import Projects from './apps/Projects.jsx'
-import Resume from './apps/Resume.jsx'
-import Playground from './apps/Playground.jsx'
+import About from './apps/About.jsx'
+import Experience from './apps/Experience.jsx'
+import Terminal from './apps/Terminal.jsx'
+import Notes from './apps/Notes.jsx'
+import Contact from './apps/Contact.jsx'
 import Settings from './apps/Settings.jsx'
-import { ACCENTS, defaultAccentIdx } from './lib/themes.js'
+import AboutOS from './apps/AboutOS.jsx'
 
-function useLocal(key, init){
-  const [s,set] = useState(()=>{
-    try{ const raw = localStorage.getItem(key); return raw? JSON.parse(raw): init }catch{return init}
-  })
-  useEffect(()=>{ try{ localStorage.setItem(key, JSON.stringify(s)) }catch{} },[key,s])
-  return [s,set]
-}
+const COMPONENTS = { projects: Projects, about: About, experience: Experience, terminal: Terminal, notes: Notes, contact: Contact, settings: Settings, aboutos: AboutOS }
 
-export default function App(){
-  const [accentIdx, setAccentIdx] = useLocal('accentIdx', defaultAccentIdx)
-  const accent = ACCENTS[accentIdx]
-  const [wins, setWins] = useState({ projects:true, about:false, resume:true, playground:false, terminal:false, settings:false })
-  const [cmdOpen, setCmdOpen] = useState(false)
+export const OS = createContext(null)
+export const useOS = () => useContext(OS)
+
+const MENU_H = 28
+const DOCK_SPACE = 92
+const MOBILE = 760
+
+export default function App() {
+  const [prefs, setPrefs] = usePersistent('shyaumos.prefs', DEFAULT_PREFS)
+  const vp = useViewport()
+  const mobile = vp.w < MOBILE
+  const [booted, setBooted] = useState(() => sessionFlag('shyaumos.booted'))
+  const [wins, setWins] = useState({})
+  const top = useRef(10)
+  const [overlay, setOverlay] = useState(null) // 'spotlight' | 'control' | null
   const [notes, setNotes] = useState([])
+  const [bouncing, setBouncing] = useState(null)
+  const timers = useRef([])
 
-  function open(id){ setWins(w=>({ ...w, [id]: true })) }
-  function close(id){ setWins(w=>({ ...w, [id]: false })) }
-  function notify(body, title='Notification'){
+  const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.current.push(t) }
+  useEffect(() => () => timers.current.forEach(clearTimeout), [])
+
+  // Theme variables on <html>
+  useEffect(() => {
+    const root = document.documentElement
+    root.dataset.theme = prefs.appearance
+    root.dataset.motion = prefs.reduceMotion ? 'reduce' : 'full'
+    root.style.setProperty('--accent', ACCENTS[prefs.accent]?.value || ACCENTS[0].value)
+  }, [prefs.appearance, prefs.accent, prefs.reduceMotion])
+
+  const notify = useCallback((n) => {
     const id = Math.random().toString(36).slice(2)
-    setNotes(ns=>[...ns, { id, title, body }])
-    setTimeout(()=>dismiss(id), 6000)
+    setNotes((ns) => [...ns.slice(-2), { id, ...n }])
+    later(() => setNotes((ns) => ns.filter((x) => x.id !== id)), n.ttl || 6500)
+  }, [])
+
+  const placeFor = useCallback((id, count) => {
+    const [dw, dh] = APPS[id].size
+    const availW = vp.w - 40
+    const availH = vp.h - MENU_H - DOCK_SPACE - 20
+    const w = Math.min(dw, availW)
+    const h = Math.min(dh, availH)
+    const x = Math.max(20, Math.round((vp.w - w) / 2) + (count % 5) * 28 - 56)
+    const y = Math.max(MENU_H + 12, Math.round(MENU_H + (availH - h) / 2) + (count % 5) * 24 - 24)
+    return { x, y, w, h }
+  }, [vp.w, vp.h])
+
+  const open = useCallback((id, params) => {
+    const app = APPS[id]
+    if (!app) return
+    if (app.external) { window.open(app.external, '_blank', 'noopener'); return }
+    setWins((ws) => {
+      const z = ++top.current
+      if (ws[id]) {
+        const cur = ws[id]
+        const restoring = cur.min
+        return { ...ws, [id]: { ...cur, z, min: false, anim: restoring ? 'restoring' : cur.anim, params: params ? { ...params, nonce: Math.random() } : cur.params } }
+      }
+      setBouncing(id)
+      later(() => setBouncing(null), 700)
+      return { ...ws, [id]: { ...placeFor(id, Object.keys(ws).length), z, min: false, max: false, anim: 'opening', params: params ? { ...params, nonce: Math.random() } : undefined } }
+    })
+    later(() => setWins((ws) => (ws[id] && (ws[id].anim === 'opening' || ws[id].anim === 'restoring') ? { ...ws, [id]: { ...ws[id], anim: null } } : ws)), 340)
+  }, [placeFor])
+
+  const close = useCallback((id) => {
+    setWins((ws) => (ws[id] ? { ...ws, [id]: { ...ws[id], anim: 'closing' } } : ws))
+    later(() => setWins((ws) => { const { [id]: _, ...rest } = ws; return rest }), 170)
+  }, [])
+
+  const minimize = useCallback((id) => {
+    const icon = document.querySelector(`[data-dock="${id}"]`)
+    setWins((ws) => {
+      const w = ws[id]
+      if (!w) return ws
+      let tx = 0, ty = vp.h
+      if (icon) {
+        const r = icon.getBoundingClientRect()
+        tx = r.left + r.width / 2 - (w.x + w.w / 2)
+        ty = r.top + r.height / 2 - (w.y + w.h / 2)
+      }
+      return { ...ws, [id]: { ...w, anim: 'minimizing', tx, ty } }
+    })
+    later(() => setWins((ws) => (ws[id] ? { ...ws, [id]: { ...ws[id], min: true, anim: null } } : ws)), 330)
+  }, [vp.h])
+
+  const zoom = useCallback((id) => setWins((ws) => (ws[id] ? { ...ws, [id]: { ...ws[id], max: !ws[id].max, z: ++top.current } } : ws)), [])
+  const focus = useCallback((id) => setWins((ws) => (ws[id] && ws[id].z !== top.current ? { ...ws, [id]: { ...ws[id], z: ++top.current } } : ws)), [])
+  const setRect = useCallback((id, rect) => setWins((ws) => (ws[id] ? { ...ws, [id]: { ...ws[id], ...rect } } : ws)), [])
+
+  const focused = useMemo(() => {
+    let best = null
+    for (const [id, w] of Object.entries(wins)) if (!w.min && w.anim !== 'closing' && (!best || w.z > wins[best].z)) best = id
+    return best
+  }, [wins])
+
+  // First visit: boot, then greet.
+  const greeted = useRef(false)
+  useEffect(() => {
+    if (!booted || greeted.current) return
+    greeted.current = true
+    if (!mobile) open('about')
+    later(() => notify({ app: 'about', title: `Welcome to ShyaumOS`, body: mobile ? 'Tap an app to explore.' : 'Press ⌘K or / to search anything. Right-click the desktop for more.', ttl: 8000 }), 900)
+  }, [booted, mobile, open, notify])
+
+  // Global shortcuts
+  useEffect(() => {
+    const onKey = (e) => {
+      const typing = /input|textarea/i.test(e.target.tagName)
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOverlay((o) => (o === 'spotlight' ? null : 'spotlight')) }
+      else if (e.key === '/' && !typing) { e.preventDefault(); setOverlay('spotlight') }
+      else if (e.key === 'Escape') setOverlay(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const restart = () => {
+    try { sessionStorage.removeItem('shyaumos.booted') } catch { /* ignore */ }
+    setWins({}); setOverlay(null); greeted.current = false; setBooted(false)
   }
-  function dismiss(id){ setNotes(ns=>ns.filter(n=>n.id!==id)) }
 
-  // Konami secret → neon rainbow mode (easter egg)
-  useEffect(()=>{
-    const seq = ['arrowup','arrowup','arrowdown','arrowdown','arrowleft','arrowright','arrowleft','arrowright','b','a']
-    let idx = 0
-    const onKey = (e)=>{
-      const k = e.key.toLowerCase()
-      if (k === seq[idx]) { idx++; if (idx===seq.length){ document.body.classList.add('konami'); notify('Neon mode unlocked 🌈','Easter Egg'); idx=0 } }
-      else idx = 0
-    }
-    window.addEventListener('keydown', onKey)
-    return ()=> window.removeEventListener('keydown', onKey)
-  }, [])
+  const ctx = { prefs, setPrefs, open, close, minimize, zoom, focus, notify, wins, focused, mobile, restart, setOverlay, overlay }
 
-  // Status bar clock
-  const [now, setNow] = useState(new Date())
-  useEffect(()=>{ const id = setInterval(()=>setNow(new Date()), 1000); return ()=>clearInterval(id) },[])
+  if (!booted) return <Boot onDone={() => { setSessionFlag('shyaumos.booted'); setBooted(true) }} />
 
-  // Actions for command palette
-  const actions = [
-    { title:'Open Projects', run:()=>open('projects'), icon:<Layers size={16}/> , kbd:'O P'},
-    { title:'Open About', run:()=>open('about'), icon:<FileText size={16}/> , kbd:'O A'},
-    { title:'Open Resume', run:()=>open('resume'), icon:<FileText size={16}/> , kbd:'O R'},
-    { title:'Open Playground', run:()=>open('playground'), icon:<Beaker size={16}/> , kbd:'O L'},
-    { title:'Open Terminal', run:()=>open('terminal'), icon:<TerminalSquare size={16}/> , kbd:'O T'},
-    { title:'Open Settings', run:()=>open('settings'), icon:<SettingsIcon size={16}/> , kbd:'O S'},
-  ]
-
-  useEffect(()=>{
-    const onKey=(e)=>{
-      const combo = `${(e.metaKey||e.ctrlKey)?'mod+':''}${e.key.toLowerCase()}`
-      if (combo==='mod+k'){ e.preventDefault(); setCmdOpen(v=>!v) }
-      if (e.key.toLowerCase()==='escape'){ setCmdOpen(false) }
-    }
-    window.addEventListener('keydown', onKey)
-    return ()=> window.removeEventListener('keydown', onKey)
-  }, [])
+  const wallpaper = WALLPAPERS[prefs.wallpaper] || WALLPAPERS[0]
 
   return (
-    <div className={`relative min-h-screen text-white`}>
-      {/* Background */}
-      <div className="absolute inset-0 pointer-events-none">
-        <div className={`absolute -bottom-1/4 -left-1/4 w-[60vmax] h-[60vmax] rounded-full blur-3xl opacity-30 bg-gradient-to-tr ${accent.from} ${accent.to}`} />
-        <div className={`absolute -top-1/4 -right-1/4 w-[60vmax] h-[60vmax] rounded-full blur-3xl opacity-20 bg-gradient-to-tr ${accent.from} ${accent.to}`} />
+    <OS.Provider value={ctx}>
+      <div className="os" style={{ '--dock-size': `${prefs.dockSize}px` }}>
+        <div className="wallpaper" style={{ background: wallpaper.css }} />
+        <div className="wallpaper-grain" />
+        <MenuBar />
+        <Desktop />
+        <main className="windows" aria-label="Open windows">
+          {Object.entries(wins).map(([id, w]) => {
+            const C = COMPONENTS[id]
+            return (
+              <Window key={id} id={id} w={w} focused={focused === id} mobile={mobile} vp={vp}
+                onRect={(r) => setRect(id, r)} menuH={MENU_H} dockSpace={DOCK_SPACE}>
+                <C params={w.params} windowId={id} />
+              </Window>
+            )
+          })}
+        </main>
+        <Dock bouncing={bouncing} />
+        {overlay === 'spotlight' && <Spotlight onClose={() => setOverlay(null)} />}
+        {overlay === 'control' && <ControlCenter onClose={() => setOverlay(null)} />}
+        {overlay !== 'control' && <Notifications items={notes} dismiss={(id) => setNotes((ns) => ns.filter((n) => n.id !== id))} />}
       </div>
-
-      {/* Status Bar */}
-      <div className="fixed top-0 inset-x-0 z-50 backdrop-blur bg-black/40 border-b border-white/10">
-        <div className="mx-auto max-w-7xl px-4 py-2 flex items-center justify-between text-xs text-white/70">
-          <div className="flex items-center gap-3">
-            <div className={`h-2 w-2 rounded-full bg-gradient-to-r ${accent.from} ${accent.to} animate-pulse`} />
-            <span className="tracking-widest uppercase">DevOS — Shyaum</span>
-            <span className="hidden sm:inline text-white/40">•</span>
-            <span className="hidden sm:inline">mini desktop OS portfolio</span>
-          </div>
-          <div className="flex items-center gap-4">
-            <button onClick={()=>setCmdOpen(true)} className="inline-flex items-center gap-1 hover:text-white transition">
-              <Command size={14} /> <span>Command</span> <kbd className="ml-1 rounded bg-white/10 px-1">⌘K</kbd>
-            </button>
-            <button onClick={()=>notify('Currently working at RBC 🚀','Status')} className="inline-flex items-center gap-1 hover:text-white transition">
-              <Bell size={14}/> <span>Status</span>
-            </button>
-            <span className="inline-flex items-center gap-1"><Cpu size={14}/>{now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Hero */}
-      <div className="relative mx-auto max-w-7xl px-4 pt-24 pb-8">
-      <motion.h1
-  initial={{opacity:0,y:10}}
-  animate={{opacity:1,y:0}}
-  transition={{duration:0.6}}
-  className="text-5xl md:text-6xl font-extrabold tracking-tight"
->
-
-          Build. Learn. Ship. <span className="text-white/60">Repeat.</span>
-        </motion.h1>
-        <p className="mt-3 text-lg md:text-xl text-white/70 max-w-xl">
-
-          I’m <span className="font-semibold text-white">Shyaum Bhardwaj</span> — CS @ UofG • Web dev • Data Eng • AI/ML.
-          This is my interactive OS-style portfolio: drag, resize, and explore windows.
-        </p>
-      </div>
-
-      {/* Windows */}
-      <div className="relative z-30">
-        {wins.projects && (
-          <Window
-          title="Projects"
-          icon={Layers}
-          initial={{ x: 400, y: 200, w: 700, h: 600 }}
-          onClose={() => close('projects')}
-        >
-        
-            <Projects/>
-          </Window>
-        )}
-        {wins.about && (
-          <Window title="About" icon={FileText} initial={{x:520,y:250,w:520,h:360}} onClose={()=>close('about')}>
-            <About/>
-          </Window>
-        )}
-        {wins.resume && (
-          <Window title="Resume" icon={FileText} initial={{ x: -200, y: 200, w: 600, h: 580 }} onClose={()=>close('resume')}>
-            <Resume/>
-          </Window>
-        )}
-        {wins.playground && (
-          <Window title="Playground" icon={Layers} initial={{x:340,y:420,w:640,h:360}} onClose={()=>close('playground')}>
-            <Playground/>
-          </Window>
-        )}
-        {wins.terminal && (
-          <Window title="Terminal" icon={TerminalSquare} initial={{x:80,y:140,w:600,h:380}} onClose={()=>close('terminal')}>
-            <Terminal onTheme={setAccentIdx} onOpen={open} notify={(msg)=>notify(msg,'Terminal')}/>
-          </Window>
-        )}
-        {wins.settings && (
-          <Window title="Settings" icon={SettingsIcon} initial={{x:260,y:220,w:520,h:360}} onClose={()=>close('settings')}>
-            <Settings accentIdx={accentIdx} setAccentIdx={setAccentIdx}/>
-          </Window>
-        )}
-      </div>
-
-      {/* Dock */}
-      <Dock items={[
-        { id:'projects', label:'Projects', icon:<Layers/>, gradient:`${accent.from} ${accent.to}`, onClick:()=>open('projects') },
-        { id:'about', label:'About', icon:<FileText/>, gradient:`${accent.from} ${accent.to}`, onClick:()=>open('about') },
-        { id:'resume', label:'Resume', icon:<FileText/>, gradient:`${accent.from} ${accent.to}`, onClick:()=>open('resume') },
-        { id:'playground', label:'Playground', icon:<Layers/>, gradient:`${accent.from} ${accent.to}`, onClick:()=>open('playground') },
-        { id:'terminal', label:'Terminal', icon:<TerminalSquare/>, gradient:`${accent.from} ${accent.to}`, onClick:()=>open('terminal') },
-        { id:'settings', label:'Settings', icon:<SettingsIcon/>, gradient:`${accent.from} ${accent.to}`, onClick:()=>open('settings') },
-      ]}/>
-
-      {/* Command Palette */}
-      <CommandPalette open={cmdOpen} setOpen={setCmdOpen} actions={actions}/>
-
-      {/* Notifications */}
-      <Notifications items={notes} dismiss={dismiss}/>
-
-      {/* Footer */}
-      <footer className="mt-24 mb-8 text-center text-white/50 text-sm">
-        <div className="mx-auto max-w-5xl px-4">
-          DevOS © {new Date().getFullYear()} — Shyaum Bhardwaj. Built with React + Tailwind.
-        </div>
-      </footer>
-    </div>
+    </OS.Provider>
   )
 }
