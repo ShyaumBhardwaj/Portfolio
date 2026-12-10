@@ -1,51 +1,49 @@
-# DevOS — Shyaum's OS-Style Portfolio
+# ShyaumOS
 
-A futuristic, OS-like React portfolio with draggable/resizable glass windows, a terminal with easter eggs, command palette, notifications, and a neon theme system.
+The portfolio of **Shyaum Bhardwaj**, AI/ML engineer, built as a small desktop operating system in the browser.
 
-## Features
-- Movable + resizable windows for **Projects**, **About**, **Resume**, **Playground**, **Terminal**, **Settings**
-- **Terminal commands**: `help`, `whoami`, `skills`, `projects`, `experience`, `theme <name>`, `rbc`, `konami`, `clear`
-- **Command Palette** (⌘/Ctrl + K)
-- **Notifications** (e.g., “Currently working at RBC 🚀”)
-- **Neon themes** (Cyan, Fuchsia, Lime, Amber, Rose)
-- Subtle gradients + glassmorphism + motion
-- Konami secret → **rainbow neon mode** ✨
+**Live:** [portfolio-8izi.vercel.app](https://portfolio-8izi.vercel.app/)
 
-## Quickstart
+## What's inside
+
+| | |
+| --- | --- |
+| **Desktop** | Boot screen, menu bar with working menus, widgets, desktop icons (double-click to open), right-click menu |
+| **Windows** | Drag, resize from any edge, minimize to the dock, zoom, focus order, open and close animations |
+| **Dock** | Magnification, running indicators, launch bounce, links to GitHub and LinkedIn |
+| **Spotlight** | <kbd>⌘K</kbd>, <kbd>Ctrl K</kbd> or <kbd>/</kbd> to search apps, projects, experience and actions |
+| **Control Center** | Dark/light mode, accent colour, wallpaper, dock size, reduce motion |
+| **Phones** | A home screen with full-screen apps |
+
+### Apps
+
+- **Projects**: a Finder-style browser for my featured GitHub work, with grid and list views, search and a detail page for each project
+- **About Me**: who I am, featured work, toolkit and recognition
+- **Experience**: work timeline, education and awards
+- **Terminal**: a zsh-style shell with a small file system, tab completion and history. Try `help`, `neofetch`, `cat projects/recall.md` or `sudo hire-shyaum`
+- **Notes**, **Mail** (composes an email in your own mail app) and **System Settings**
+
+Settings are saved in the browser.
+
+## Run it
+
 ```bash
-# 1) Unzip, then in the folder:
 npm install
-
-# 2) Start dev server
-npm run dev
-
-# 3) Build for production
-npm run build && npm run preview
+npm run dev      # http://localhost:5173
+npm run build    # production build in dist/
 ```
 
-## Deploy (Netlify, Vercel, GitHub Pages)
+Built with React and hand-written CSS. No UI kit or animation library.
 
-### Netlify
-- New Site → Import from Git or “Deploy manually” by dropping the folder
-- Build command: `npm run build`
-- Publish directory: `dist`
+## Edit the content
 
-### Vercel
-- New Project → import repo
-- Framework preset: **Vite**
-- Build: `npm run build`
-- Output: `dist`
+Everything the OS shows (profile, projects, experience, awards, the "Currently" notes) lives in [`src/data/content.js`](src/data/content.js). Project screenshots go in `public/projects/`.
 
-### GitHub Pages (via static build)
-```bash
-npm run build
-# serve the dist folder via any static host (Pages, Nginx, S3+CloudFront)
+```text
+src/
+├── App.jsx          window manager and OS state
+├── os/              menu bar, dock, windows, desktop, Spotlight, Control Center, icons
+├── apps/            Projects, About, Experience, Terminal, Notes, Mail, Settings
+├── data/content.js  all portfolio content
+└── styles.css       themes and styles
 ```
-
-## Customize
-- Edit accent colors in `src/lib/themes.js`
-- Add your PDF resume to `public/resume.pdf`
-- Projects live in `src/apps/Projects.jsx`
-- Terminal commands in `src/components/Terminal.jsx`
-
-Enjoy!
